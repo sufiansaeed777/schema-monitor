@@ -1,0 +1,187 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Auth ───────────────────────────────────────────────────────
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?
+  plan          String    @default("free") // free, starter, pro, agency, enterprise
+  stripeId      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts Account[]
+  sessions Session[]
+  teams    TeamMember[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Core Data ──────────────────────────────────────────────────
+model Team {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members TeamMember[]
+  sites   Site[]
+  alerts  Alert[]
+}
+
+model TeamMember {
+  id     String @id @default(cuid())
+  role   String @default("member") // owner, admin, member
+  userId String
+  teamId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, teamId])
+}
+
+model Site {
+  id             String @id @default(cuid())
+  teamId         String
+  domain         String
+  crawlFrequency String @default("weekly") // daily, weekly, monthly
+  slackWebhook   String?
+  alertEmail     String?
+  alertSeverity  String @default("errors") // errors, warnings, all
+  status         String @default("active") // active, paused
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  team  Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  pages Page[]
+
+  @@unique([teamId, domain])
+}
+
+model Page {
+  id         String   @id @default(cuid())
+  siteId     String
+  url        String
+  lastCrawl  DateTime?
+  status     String   @default("pending") // pending, ok, warning, error
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  site         Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  crawlResults CrawlResult[]
+  schemaDiffs  SchemaDiff[]
+
+  @@unique([siteId, url])
+}
+
+model CrawlResult {
+  id          String   @id @default(cuid())
+  pageId      String
+  crawlDate   DateTime @default(now())
+  httpStatus  Int?
+  jsonLdRaw   Json?    // Raw JSON-LD blocks
+  schemaTypes String[] // e.g. ["Product", "Organization"]
+  errors      Json?    // Array of error objects
+  warnings    Json?    // Array of warning objects
+  info        Json?    // Array of info objects
+  duration    Int?     // crawl duration in ms
+  createdAt   DateTime @default(now())
+
+  page      Page         @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  diffsA    SchemaDiff[] @relation("DiffCrawlA")
+  diffsB    SchemaDiff[] @relation("DiffCrawlB")
+
+  @@index([pageId, crawlDate])
+}
+
+model SchemaDiff {
+  id          String @id @default(cuid())
+  pageId      String
+  crawlAId    String
+  crawlBId    String
+  changesJson Json   // { added: [], removed: [], changed: [] }
+  severity    String @default("info") // info, warning, error
+  createdAt   DateTime @default(now())
+
+  page   Page        @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  crawlA CrawlResult @relation("DiffCrawlA", fields: [crawlAId], references: [id], onDelete: Cascade)
+  crawlB CrawlResult @relation("DiffCrawlB", fields: [crawlBId], references: [id], onDelete: Cascade)
+
+  @@index([pageId])
+}
+
+model Deprecation {
+  id             String   @id @default(cuid())
+  schemaType     String
+  property       String?
+  deprecatedDate DateTime
+  sourceUrl      String?
+  description    String?  @db.Text
+  createdAt      DateTime @default(now())
+
+  @@unique([schemaType, property])
+}
+
+model Alert {
+  id        String   @id @default(cuid())
+  teamId    String
+  type      String   // error, warning, deprecation, digest
+  severity  String   // critical, warning, info
+  title     String
+  message   String   @db.Text
+  pageUrl   String?
+  siteId    String?
+  read      Boolean  @default(false)
+  sentEmail Boolean  @default(false)
+  sentSlack Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, createdAt])
+}
